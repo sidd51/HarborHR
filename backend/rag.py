@@ -45,7 +45,7 @@ class GeminiEmbedding(BaseEmbedding):
             if response.status_code not in (429, 503):
                 break
             wait = min(2 ** attempt * 2, 30)
-            print(f"Gemini embeddings: HTTP {response.status_code}, retrying in {wait}s: {response.text[:400]}")
+            print(f"Gemini embeddings: HTTP {response.status_code}, retrying in {wait}s: {response.text[:1500]}")
             time.sleep(wait)
         response.raise_for_status()
         return [item["values"] for item in response.json()["embeddings"]]
@@ -92,7 +92,7 @@ def _get_embed_model():
     Created once per process and reused by every query.
     """
     if _use_gemini():
-        print("Embeddings: Gemini API")
+        print(f"Embeddings: Gemini API (key ending ...{os.environ['GEMINI_API_KEY'].strip()[-4:]})")
         return GeminiEmbedding(model_name=GEMINI_EMBED_MODEL, embed_batch_size=50)
     print("Embeddings: local FastEmbed model. GEMINI_API_KEY is not set; on a 512 MB host this runs out of memory.")
     from llama_index.embeddings.fastembed import FastEmbedEmbedding   # imported only when used
