@@ -32,56 +32,90 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI
 EMBED_DIMENSIONS = 768
 
 
-class GeminiEmbedding(BaseEmbedding):
+class _APIEmbedding(BaseEmbedding):
+    """Shared by the API providers: one retry loop, and a log of how much text each call sends."""
+
+    def _embed(self, texts: list[str], task_type: str) -> list[list[float]]:
+        chars = sum(len(t) for t in texts)
+        print(f"{type(self).__name__}: {len(texts)} text(s), {chars} chars (~{chars // 4} tokens), {task_type}")
+        for attempt in range(5):                      # free tiers: back off on 429 / 503
+            response = self._post(texts, task_type)
+            if response.status_code not in (429, 503):
+                break
+            wait = min(2 ** attempt * 2, 30)
+            print(f"{type(self).__name__}: HTTP {response.status_code}, retrying in {wait}s: {response.text[:1500]}")
+            time.sleep(wait)
+        response.raise_for_status()
+        return self._vectors(response.json())
+
+    def _get_query_embedding(self, query: str) -> list[float]:
+        return self._embed([query], "query")[0]
+
+    def _get_text_embedding(self, text: str) -> list[float]:
+        return self._embed([text], "document")[0]
+
+    def _get_text_embeddings(self, texts: list[str]) -> list[list[float]]:
+        return self._embed(texts, "document")
+
+    async def _aget_query_embedding(self, query: str) -> list[float]:
+        return self._get_query_embedding(query)
+
+
+JINA_EMBED_MODEL = "jina-embeddings-v3"
+
+
+class JinaEmbedding(_APIEmbedding):
+    """Embeddings from Jina AI's API (free key: 10M tokens, no card). No model in server memory."""
+
+    def _post(self, texts: list[str], task_type: str):
+        return requests.post(
+            "https://api.jina.ai/v1/embeddings",
+            headers={"Authorization": f"Bearer {os.environ['JINA_API_KEY'].strip()}"},
+            json={"model": JINA_EMBED_MODEL,
+                  "task": "retrieval.query" if task_type == "query" else "retrieval.passage",
+                  "dimensions": EMBED_DIMENSIONS,
+                  "input": texts},
+            timeout=30,
+        )
+
+    def _vectors(self, body: dict) -> list[list[float]]:
+        return [item["embedding"] for item in sorted(body["data"], key=lambda d: d["index"])]
+
+
+class GeminiEmbedding(_APIEmbedding):
     """
     Embeddings from Gemini's free API, so no embedding model sits in the server's memory.
     A local model (PyTorch, and later ONNX) pushed the app past Render's 512 MB free limit.
     Documents and questions use different task types, which Gemini tunes for retrieval.
     """
 
-    def _embed(self, texts: list[str], task_type: str) -> list[list[float]]:
-        for attempt in range(5):                      # free tier: back off on 429 / 503
-            response = self._post(texts, task_type)
-            if response.status_code not in (429, 503):
-                break
-            wait = min(2 ** attempt * 2, 30)
-            print(f"Gemini embeddings: HTTP {response.status_code}, retrying in {wait}s: {response.text[:1500]}")
-            time.sleep(wait)
-        response.raise_for_status()
-        return [item["values"] for item in response.json()["embeddings"]]
-
     def _post(self, texts: list[str], task_type: str):
         return requests.post(
             f"{GEMINI_URL}:batchEmbedContents",
-            headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+            headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()},
             json={"requests": [
                 {"model": f"models/{GEMINI_EMBED_MODEL}",
                  "content": {"parts": [{"text": text}]},
-                 "taskType": task_type,
+                 "taskType": "RETRIEVAL_QUERY" if task_type == "query" else "RETRIEVAL_DOCUMENT",
                  "outputDimensionality": EMBED_DIMENSIONS}
                 for text in texts
             ]},
             timeout=30,
         )
 
-    def _get_query_embedding(self, query: str) -> list[float]:
-        return self._embed([query], "RETRIEVAL_QUERY")[0]
-
-    def _get_text_embedding(self, text: str) -> list[float]:
-        return self._embed([text], "RETRIEVAL_DOCUMENT")[0]
-
-    def _get_text_embeddings(self, texts: list[str]) -> list[list[float]]:
-        return self._embed(texts, "RETRIEVAL_DOCUMENT")
-
-    async def _aget_query_embedding(self, query: str) -> list[float]:
-        return self._get_query_embedding(query)
+    def _vectors(self, body: dict) -> list[list[float]]:
+        return [item["values"] for item in body["embeddings"]]
 
 
-def _use_gemini() -> bool:
-    return bool(os.getenv("GEMINI_API_KEY"))
+def _provider() -> str:
+    if os.getenv("JINA_API_KEY"):
+        return "jina"
+    if os.getenv("GEMINI_API_KEY"):
+        return "gemini"
+    return "local"
 
 
-COLLECTION = "hr_policies_gemini" if _use_gemini() else "hr_policies_local"   # vectors differ by model
+COLLECTION = f"hr_policies_{_provider()}"   # each model's vectors live in their own collection
 
 
 @lru_cache(maxsize=1)
@@ -91,10 +125,13 @@ def _get_embed_model():
     Otherwise a local model for offline development: FastEmbed, all-MiniLM-L6-v2 on ONNX.
     Created once per process and reused by every query.
     """
-    if _use_gemini():
+    if _provider() == "jina":
+        print(f"Embeddings: Jina API (key ending ...{os.environ['JINA_API_KEY'].strip()[-4:]})")
+        return JinaEmbedding(model_name=JINA_EMBED_MODEL, embed_batch_size=50)
+    if _provider() == "gemini":
         print(f"Embeddings: Gemini API (key ending ...{os.environ['GEMINI_API_KEY'].strip()[-4:]})")
         return GeminiEmbedding(model_name=GEMINI_EMBED_MODEL, embed_batch_size=50)
-    print("Embeddings: local FastEmbed model. GEMINI_API_KEY is not set; on a 512 MB host this runs out of memory.")
+    print("Embeddings: local FastEmbed model. No JINA_API_KEY or GEMINI_API_KEY; on a 512 MB host this runs out of memory.")
     from llama_index.embeddings.fastembed import FastEmbedEmbedding   # imported only when used
     return FastEmbedEmbedding(model_name="sentence-transformers/all-MiniLM-L6-v2", threads=1)
 
@@ -145,9 +182,11 @@ def load_index():
 def get_index():
     """The policy index, loaded (or built on first deploy) once per process."""
     chroma_client = chromadb.PersistentClient(path=CHROMA_PATH)
-    if chroma_client.get_or_create_collection(COLLECTION).count() == 0:
-        print("No policy index found, building it...")
+    count = chroma_client.get_or_create_collection(COLLECTION).count()
+    if count == 0:
+        print(f"No policy index in {CHROMA_PATH} ({COLLECTION}), building it...")
         return build_index()
+    print(f"Policy index loaded from disk: {count} chunks in {COLLECTION}")
     return load_index()
 
 
