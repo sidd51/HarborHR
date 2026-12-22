@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import Message from './Message';
-import { sendMessage, resetSession } from './api';
+import { sendMessage, resetSession, healthCheck } from './api';
 import styles from './Chat.module.css';
 
 const SUGGESTIONS = [
@@ -16,6 +16,7 @@ export default function Chat({ employee, onLogout }) {
   const [loading, setLoading]     = useState(false);
   const [sessionId, setSessionId] = useState(null);
   const [error, setError]         = useState(null);
+  const [waking, setWaking]       = useState(false);   // free hosting sleeps when idle
   const bottomRef                 = useRef(null);
   const inputRef                  = useRef(null);
 
@@ -27,6 +28,23 @@ export default function Chat({ employee, onLogout }) {
     }]);
     inputRef.current?.focus();
   }, [employee]);
+
+  // Wake the backend as soon as the chat opens. Free hosting sleeps after ~15 idle
+  // minutes and takes up to a minute to start, so say so instead of looking broken.
+  useEffect(() => {
+    let cancelled = false;
+    const slow = setTimeout(() => !cancelled && setWaking(true), 2500);
+    const ping = async () => {
+      for (let attempt = 0; attempt < 12 && !cancelled; attempt++) {
+        try { await healthCheck(); break; }
+        catch { await new Promise(r => setTimeout(r, 5000)); }
+      }
+      clearTimeout(slow);
+      if (!cancelled) setWaking(false);
+    };
+    ping();
+    return () => { cancelled = true; clearTimeout(slow); };
+  }, []);
 
   // Auto-scroll to bottom
   useEffect(() => {
@@ -155,6 +173,12 @@ export default function Chat({ employee, onLogout }) {
           ))}
 
           {loading && <Message isLoading />}
+
+          {waking && (
+            <div className={styles.waking}>
+              Waking up the server. Free hosting sleeps when idle, so the first reply can take up to a minute.
+            </div>
+          )}
 
           {error && (
             <div className={styles.error}>

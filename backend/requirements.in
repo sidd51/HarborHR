@@ -1,0 +1,17 @@
+fastapi
+uvicorn
+python-dotenv
+python-multipart
+sqlalchemy
+psycopg2-binary
+langchain
+langchain-core
+langchain-community
+langchain-groq
+langchain-classic
+llama-index-core
+llama-index-embeddings-fastembed
+llama-index-vector-stores-chroma
+chromadb
+fastembed
+psycopg[binary]

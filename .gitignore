@@ -5,8 +5,9 @@ __pycache__/
 *.pyo
 .env
 
-# ChromaDB (will be rebuilt on Railway)
+# ChromaDB (rebuilt automatically at startup)
 backend/data/chroma_store/
+data/chroma_store/
 
 # Node
 frontend/node_modules/

@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -10,10 +12,19 @@ from agent import HRAssistant
 
 load_dotenv()
 
+
+@asynccontextmanager
+async def lifespan(app):
+    # Load the embedding model and policy index once, before the first request.
+    from rag import get_index
+    get_index()
+    yield
+
 app  = FastAPI(
   title="AI HR Assistant API",
   description="LangChain-powered HR assistant with RAG + SQL tools",
-  version="1.0.0"
+  version="1.0.0",
+  lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -22,7 +33,7 @@ app.add_middleware(
         "http://localhost:5173",
         "http://localhost:3000",
         "https://harborhr.vercel.app",  # ← add this after Vercel deploy
-        os.getenv("FRONTEND_URL", ""),  # ← reads from Railway env vars
+        *([os.getenv("FRONTEND_URL")] if os.getenv("FRONTEND_URL") else []),  # ← from the host's env vars
     ],
     allow_credentials=True,
     allow_methods=["*"],

@@ -283,6 +283,14 @@
   font-family: var(--font-mono);
 }
 
+.waking {
+  padding: 10px 14px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 /* ── Input ────────────────────────────────────────── */
 .inputWrap {
   display: flex;

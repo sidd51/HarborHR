@@ -30,12 +30,21 @@ PLACEHOLDER_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-SQL_DB = SQLDatabase(
-    engine,
-    schema="public",
-    include_tables=sorted(ALLOWED_TABLES),
-    sample_rows_in_table_info=0,
-)
+SQL_DB = None
+
+
+def _get_sql_db():
+    """Reads the schema on first use, not at import: a sleeping Neon database
+    must not crash the app before anyone has asked a database question."""
+    global SQL_DB
+    if SQL_DB is None:
+        SQL_DB = SQLDatabase(
+            engine,
+            schema="public",
+            include_tables=sorted(ALLOWED_TABLES),
+            sample_rows_in_table_info=0,
+        )
+    return SQL_DB
 
 SQL_QUERY_PROMPT = PromptTemplate.from_template(
     """
@@ -71,7 +80,7 @@ def _get_sql_query_chain():
 
         SQL_QUERY_CHAIN = create_sql_query_chain(
             llm=get_llm(),
-            db=SQL_DB,
+            db=_get_sql_db(),
             prompt=SQL_QUERY_PROMPT,
             k=10,
         )
