@@ -45,7 +45,7 @@ class GeminiEmbedding(BaseEmbedding):
             if response.status_code not in (429, 503):
                 break
             wait = min(2 ** attempt * 2, 30)
-            print(f"Gemini embeddings: HTTP {response.status_code}, retrying in {wait}s")
+            print(f"Gemini embeddings: HTTP {response.status_code}, retrying in {wait}s: {response.text[:400]}")
             time.sleep(wait)
         response.raise_for_status()
         return [item["values"] for item in response.json()["embeddings"]]
