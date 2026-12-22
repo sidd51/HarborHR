@@ -1,4 +1,5 @@
 import os
+import time
 from functools import lru_cache
 
 import chromadb
@@ -39,7 +40,18 @@ class GeminiEmbedding(BaseEmbedding):
     """
 
     def _embed(self, texts: list[str], task_type: str) -> list[list[float]]:
-        response = requests.post(
+        for attempt in range(5):                      # free tier: back off on 429 / 503
+            response = self._post(texts, task_type)
+            if response.status_code not in (429, 503):
+                break
+            wait = min(2 ** attempt * 2, 30)
+            print(f"Gemini embeddings: HTTP {response.status_code}, retrying in {wait}s")
+            time.sleep(wait)
+        response.raise_for_status()
+        return [item["values"] for item in response.json()["embeddings"]]
+
+    def _post(self, texts: list[str], task_type: str):
+        return requests.post(
             f"{GEMINI_URL}:batchEmbedContents",
             headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
             json={"requests": [
@@ -51,8 +63,6 @@ class GeminiEmbedding(BaseEmbedding):
             ]},
             timeout=30,
         )
-        response.raise_for_status()
-        return [item["values"] for item in response.json()["embeddings"]]
 
     def _get_query_embedding(self, query: str) -> list[float]:
         return self._embed([query], "RETRIEVAL_QUERY")[0]

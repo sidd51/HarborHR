@@ -16,8 +16,12 @@ load_dotenv()
 @asynccontextmanager
 async def lifespan(app):
     # Load the embedding model and policy index once, before the first request.
+    # Never fail startup over it: if Gemini is rate-limited, the index is built on the first question.
     from rag import get_index
-    get_index()
+    try:
+        get_index()
+    except Exception as exc:
+        print(f"Policy index not ready at startup ({type(exc).__name__}: {exc}); will retry on first question")
     yield
 
 app  = FastAPI(

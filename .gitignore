@@ -5,8 +5,8 @@ __pycache__/
 *.pyo
 .env
 
-# ChromaDB (rebuilt automatically at startup)
-backend/data/chroma_store/
+# ChromaDB: the prebuilt Gemini index is committed (no API calls at deploy time);
+# rebuild it with `python rag.py` after changing backend/policies/
 data/chroma_store/
 
 # Node
