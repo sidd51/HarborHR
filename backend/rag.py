@@ -4,8 +4,9 @@ from functools import lru_cache
 import chromadb
 from dotenv import load_dotenv
 from llama_index.core import Settings, SimpleDirectoryReader, StorageContext, VectorStoreIndex
-from llama_index.embeddings.fastembed import FastEmbedEmbedding
+from llama_index.core.embeddings import BaseEmbedding
 from llama_index.vector_stores.chroma import ChromaVectorStore
+import requests
 
 load_dotenv()
 
@@ -13,18 +14,67 @@ POLICIES_PATH = os.getenv("POLICIES_PATH", "policies/")
 CHROMA_PATH = os.getenv("CHROMA_PATH", "data/chroma_store")
 
 
-EMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+GEMINI_EMBED_MODEL = "gemini-embedding-001"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_EMBED_MODEL
+EMBED_DIMENSIONS = 768
+
+
+class GeminiEmbedding(BaseEmbedding):
+    """
+    Embeddings from Gemini's free API, so no embedding model sits in the server's memory.
+    A local model (PyTorch, and later ONNX) pushed the app past Render's 512 MB free limit.
+    Documents and questions use different task types, which Gemini tunes for retrieval.
+    """
+
+    def _embed(self, texts: list[str], task_type: str) -> list[list[float]]:
+        response = requests.post(
+            f"{GEMINI_URL}:batchEmbedContents",
+            headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+            json={"requests": [
+                {"model": f"models/{GEMINI_EMBED_MODEL}",
+                 "content": {"parts": [{"text": text}]},
+                 "taskType": task_type,
+                 "outputDimensionality": EMBED_DIMENSIONS}
+                for text in texts
+            ]},
+            timeout=30,
+        )
+        response.raise_for_status()
+        return [item["values"] for item in response.json()["embeddings"]]
+
+    def _get_query_embedding(self, query: str) -> list[float]:
+        return self._embed([query], "RETRIEVAL_QUERY")[0]
+
+    def _get_text_embedding(self, text: str) -> list[float]:
+        return self._embed([text], "RETRIEVAL_DOCUMENT")[0]
+
+    def _get_text_embeddings(self, texts: list[str]) -> list[list[float]]:
+        return self._embed(texts, "RETRIEVAL_DOCUMENT")
+
+    async def _aget_query_embedding(self, query: str) -> list[float]:
+        return self._get_query_embedding(query)
+
+
+def _use_gemini() -> bool:
+    return bool(os.getenv("GEMINI_API_KEY"))
+
+
+COLLECTION = "hr_policies_gemini" if _use_gemini() else "hr_policies_local"   # vectors differ by model
 
 
 @lru_cache(maxsize=1)
 def _get_embed_model():
     """
-    Free local embeddings with FastEmbed (ONNX Runtime, no PyTorch).
-    Same all-MiniLM-L6-v2 model as before, at a fraction of the memory:
-    PyTorch pushed the app past Render's 512 MB free limit.
+    Gemini's API when GEMINI_API_KEY is set (production: almost no memory).
+    Otherwise a local model for offline development: FastEmbed, all-MiniLM-L6-v2 on ONNX.
     Created once per process and reused by every query.
     """
-    return FastEmbedEmbedding(model_name=EMBED_MODEL, threads=1)
+    if _use_gemini():
+        print("Embeddings: Gemini API")
+        return GeminiEmbedding(model_name=GEMINI_EMBED_MODEL, embed_batch_size=50)
+    print("Embeddings: local FastEmbed model. GEMINI_API_KEY is not set; on a 512 MB host this runs out of memory.")
+    from llama_index.embeddings.fastembed import FastEmbedEmbedding   # imported only when used
+    return FastEmbedEmbedding(model_name="sentence-transformers/all-MiniLM-L6-v2", threads=1)
 
 
 def build_index():
@@ -37,7 +87,7 @@ def build_index():
     print(f"Loaded {len(documents)} document(s)")
 
     chroma_client = chromadb.PersistentClient(path=CHROMA_PATH)
-    chroma_collection = chroma_client.get_or_create_collection("hr_policies")
+    chroma_collection = chroma_client.get_or_create_collection(COLLECTION)
     vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
     storage_context = StorageContext.from_defaults(vector_store=vector_store)
 
@@ -57,7 +107,7 @@ def load_index():
     Use this at app startup or on demand.
     """
     chroma_client = chromadb.PersistentClient(path=CHROMA_PATH)
-    chroma_collection = chroma_client.get_or_create_collection("hr_policies")
+    chroma_collection = chroma_client.get_or_create_collection(COLLECTION)
     vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
     storage_context = StorageContext.from_defaults(vector_store=vector_store)
 
@@ -73,7 +123,7 @@ def load_index():
 def get_index():
     """The policy index, loaded (or built on first deploy) once per process."""
     chroma_client = chromadb.PersistentClient(path=CHROMA_PATH)
-    if chroma_client.get_or_create_collection("hr_policies").count() == 0:
+    if chroma_client.get_or_create_collection(COLLECTION).count() == 0:
         print("No policy index found, building it...")
         return build_index()
     return load_index()

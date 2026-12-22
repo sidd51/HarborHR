@@ -15,3 +15,4 @@ llama-index-vector-stores-chroma
 chromadb
 fastembed
 psycopg[binary]
+requests
