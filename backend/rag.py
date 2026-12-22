@@ -10,8 +10,20 @@ import requests
 
 load_dotenv()
 
-POLICIES_PATH = os.getenv("POLICIES_PATH", "policies/")
-CHROMA_PATH = os.getenv("CHROMA_PATH", "data/chroma_store")
+HERE = os.path.dirname(os.path.abspath(__file__))
+BUNDLED_POLICIES = os.path.join(HERE, "policies")
+
+
+def _path(env_name: str, default: str) -> str:
+    """A path from the environment, relative to this folder (not to wherever the server starts)."""
+    return os.path.join(HERE, os.getenv(env_name) or default)
+
+
+POLICIES_PATH = _path("POLICIES_PATH", "policies")
+if not os.path.isdir(POLICIES_PATH) or not os.listdir(POLICIES_PATH):
+    print(f"POLICIES_PATH {POLICIES_PATH!r} has no policy files; using the bundled policies/ folder instead.")
+    POLICIES_PATH = BUNDLED_POLICIES
+CHROMA_PATH = _path("CHROMA_PATH", "data/chroma_store")
 
 
 GEMINI_EMBED_MODEL = "gemini-embedding-001"
